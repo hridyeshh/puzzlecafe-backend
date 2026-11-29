@@ -24,8 +24,59 @@ const (
 	linkAge = 15 * time.Minute
 	// linksPerHour caps the links one address is sent.
 	linksPerHour = 5
-	linkNote     = "The link works once, for 15 minutes. If you didn't ask for it, ignore this email."
 )
+
+// signinText and signinHTML are the sign-in email, option A ("a letter") on the Phase 7 design canvas: text only, so
+// nothing breaks when a client blocks images; light, with a dark look for clients that honour prefers-color-scheme.
+// {{link}}, {{email}} and {{site}} are replaced, HTML-escaped in the HTML.
+const signinText = `Here's your way in to puzzlecafe:
+
+{{link}}
+
+It works once, for the next 15 minutes. After that it stops, so nobody else can use it.
+Didn't ask for this? Ignore it. Nothing happens unless someone taps the link.
+
+puzzlecafe · calm daily puzzles · a thefaber production
+What we keep: {{site}}/privacy.html`
+
+const signinHTML = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark">
+<title>Your puzzlecafe sign-in link</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&amp;family=Instrument+Serif&amp;display=swap" rel="stylesheet">
+<style>
+@media (prefers-color-scheme: dark) {
+  .page { background: #121211 !important; }
+  .sheet { background: #1f1e1b !important; }
+  .ink { color: #f3efe6 !important; }
+  .body { color: #ddd8cd !important; }
+  .soft, .soft a { color: #aaa59a !important; }
+  .rule { background: #34322e !important; }
+  .btn { background: #f3efe6 !important; }
+  .btn a { color: #1e1e1b !important; }
+}
+</style></head>
+<body class="page" style="margin:0;padding:0;background:#f4f3ef;">
+<div style="display:none;max-height:0;overflow:hidden;">Tap to sign in. The link works once, for 15 minutes.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="page" style="background:#f4f3ef;">
+<tr><td align="center" style="padding:40px 16px 48px;">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" class="sheet" style="width:600px;max-width:100%;background:#ffffff;border-radius:20px;">
+<tr><td class="ink" style="padding:40px 48px 8px;font:26px/1 'Instrument Serif',Georgia,'Times New Roman',serif;color:#1e1e1b;">puzzlecafe</td></tr>
+<tr><td class="ink" style="padding:28px 48px 0;font:400 38px/1.1 'Instrument Serif',Georgia,'Times New Roman',serif;color:#1e1e1b;">Here's your way in</td></tr>
+<tr><td class="body" style="padding:14px 48px 0;font:17px/1.6 'Instrument Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#3b3a36;">Tap the button to sign in to puzzlecafe. Your streak and results come with you.</td></tr>
+<tr><td style="padding:28px 48px 0;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<td class="btn" style="border-radius:999px;background:#1e1e1b;"><a href="{{link}}" style="display:inline-block;padding:16px 30px;border-radius:999px;color:#ffffff;font:600 16px/1 'Instrument Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;text-decoration:none;">Sign in to puzzlecafe</a></td>
+</tr></table></td></tr>
+<tr><td class="soft" style="padding:18px 48px 0;font:14px/1.6 'Instrument Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#56554f;">It works once, for the next 15 minutes. After that it stops, so nobody else can use it.</td></tr>
+<tr><td style="padding:28px 48px 0;"><div class="rule" style="height:1px;background:#e3e1da;line-height:1px;font-size:1px;">&nbsp;</div></td></tr>
+<tr><td class="soft" style="padding:20px 48px 0;font:13px/1.6 'Instrument Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#56554f;">Button not working? Paste this into your browser:<br><a href="{{link}}" class="ink" style="color:#1e1e1b;word-break:break-all;">{{link}}</a></td></tr>
+<tr><td class="soft" style="padding:14px 48px 40px;font:13px/1.6 'Instrument Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#56554f;">Didn't ask for this? Ignore it. Nothing happens unless someone taps the link.</td></tr>
+</table>
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:100%;">
+<tr><td align="center" class="soft" style="padding:22px 24px 0;font:12px/1.7 'Instrument Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#56554f;">puzzlecafe · calm daily puzzles · a thefaber production<br>Sent to {{email}} because someone asked to sign in. <a href="{{site}}/privacy.html" style="color:#56554f;">What we keep</a></td></tr>
+</table>
+</td></tr></table>
+</body></html>`
 
 // Email sends a sign-in link: POST /auth/email {"email"}, 204. The reply never says whether the account exists or
 // that the address hit its hourly cap; a failed send is 503.
@@ -107,14 +158,13 @@ func (h *Handler) sendLink(ctx context.Context, to, link string) error {
 		slog.Info("sign-in link (no RESEND_API_KEY, so localhost only)", "link", link)
 		return nil
 	}
+	esc := html.EscapeString
 	body, err := json.Marshal(map[string]string{
 		"from":    h.cfg.EmailFrom,
 		"to":      to,
-		"subject": "Sign in to puzzlecafe",
-		"html": `<p><a href="` + html.EscapeString(link) + `" style="display:inline-block;padding:12px 22px;border-radius:8px;` +
-			`background:#2b2a27;color:#fff;text-decoration:none;font:600 16px sans-serif">Sign in</a></p>` +
-			`<p style="font:14px sans-serif;color:#555">` + linkNote + `</p>`,
-		"text": "Sign in to puzzlecafe: " + link + "\n\n" + linkNote,
+		"subject": "Your puzzlecafe sign-in link",
+		"html":    strings.NewReplacer("{{link}}", esc(link), "{{email}}", esc(to), "{{site}}", esc(h.cfg.SiteURL)).Replace(signinHTML),
+		"text":    strings.NewReplacer("{{link}}", link, "{{email}}", to, "{{site}}", h.cfg.SiteURL).Replace(signinText),
 	})
 	if err != nil {
 		return fmt.Errorf("encode email: %w", err)
