@@ -28,23 +28,41 @@ import (
 	"github.com/hridyeshh/puzzlecafe-backend/internal/types"
 )
 
-// genre is one shelf of topics. Its candidates are the articles linked from Wikipedia's vital-articles lists (fetched
-// through redirects: those pages moved in 2026).
+// genre is one shelf of topics. Its candidates are the articles linked from its Wikipedia lists (fetched through
+// redirects: some moved in 2026). The good-article lists by topic give niche, long, well-sourced articles; angle (if
+// any) tells the writer which side of an article to tell.
 type genre struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	lists []string
+	angle string
 }
 
-// genres, in the order a reader's picks take turns. ponytail: one source (Wikipedia) for every genre; NASA's picture of
-// the day or the Met's open collection can be a genre's own source later.
+// genres, in the order a reader's picks take turns (the database allows 16). ponytail: one source (Wikipedia) for every
+// genre; NASA's picture of the day or the Met's open collection can be a genre's own source later.
 var genres = []genre{
-	{"history", "History", []string{"Wikipedia:Vital articles/Level 4/History"}},
-	{"space", "Space", []string{"Wikipedia:Vital articles/Level 5/Physical sciences/Astronomy"}},
-	{"science", "Science", []string{"Wikipedia:Vital articles/Level 4/Physical sciences"}},
-	{"nature", "Nature", []string{"Wikipedia:Vital articles/Level 4/Biology and health sciences"}},
-	{"technology", "Technology", []string{"Wikipedia:Vital articles/Level 4/Technology"}},
-	{"art", "Art and culture", []string{"Wikipedia:Vital articles/Level 4/Arts"}},
+	{"history", "History", []string{"Wikipedia:Vital articles/Level 4/History"}, ""},
+	{"space", "Space", []string{"Wikipedia:Vital articles/Level 5/Physical sciences/Astronomy"}, ""},
+	{"science", "Science", []string{"Wikipedia:Vital articles/Level 4/Physical sciences"}, ""},
+	{"nature", "Nature", []string{"Wikipedia:Vital articles/Level 4/Biology and health sciences"}, ""},
+	{"technology", "Technology", []string{"Wikipedia:Good articles/Engineering and technology"},
+		"how it was invented, engineered or built, and the people behind it"},
+	{"art", "Art", []string{"Wikipedia:Good articles/Art and architecture"},
+		"how the work was made, who made it, and what has happened to it since"},
+	{"film", "Film and TV", []string{"Wikipedia:Good articles/Media and drama"},
+		"how it was made: the writing, casting, filming, effects and music, and what happened on release"},
+	{"music", "Music", []string{"Wikipedia:Good articles/Music"},
+		"how the music was written, recorded or performed, and the people and instruments behind it"},
+	{"museums", "Museums", []string{"List of most-visited museums", "List of most-visited art museums"},
+		"how the museum works: how it began, its buildings, and how its collection was gathered, kept, restored, stolen or returned"},
+	{"sports", "Sports", []string{"Wikipedia:Vital articles/Level 5/Everyday life/Sports, games and recreation"},
+		"a surprising rule, record, match or tradition, and how it came about"},
+	{"finance", "Money and business", []string{"Outline of finance", "List of stock market crashes and bear markets",
+		"List of corporate collapses and scandals", "List of economic crises"},
+		"the people, deals, crashes and odd mechanics behind how the money moved"},
+	{"games", "Video games", []string{"Wikipedia:Good articles/Video games"}, "how the game was made and the people behind it"},
+	{"food", "Food and drink", []string{"Wikipedia:Good articles/Agriculture, food and drink"},
+		"where it comes from, how it is made, and the customs around it"},
 }
 
 func genreByID(id string) (genre, bool) {

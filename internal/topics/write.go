@@ -343,7 +343,11 @@ func (h *Handler) compose(ctx context.Context, day string, g genre, a source) (T
 	str := map[string]any{"type": "STRING"}
 	list := map[string]any{"type": "ARRAY", "items": str}
 	var d draft
-	if err := h.gemini(ctx, writerPrompt, material, map[string]any{
+	prompt := writerPrompt
+	if g.angle != "" { // the genre's side of the article, as long as the article tells it
+		prompt += "\nFor this genre, choose the fact and the story from " + g.angle + ", where the article covers it."
+	}
+	if err := h.gemini(ctx, prompt, material, map[string]any{
 		"type":       "OBJECT",
 		"properties": map[string]any{"title": str, "lead": str, "story": list, "why": list, "caption": str},
 		"required":   []string{"title", "lead", "story", "why", "caption"},

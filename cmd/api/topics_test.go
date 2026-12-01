@@ -148,20 +148,20 @@ func TestTopics(t *testing.T) {
 
 	var genres []struct{ ID, Name string }
 	call("GET", "/api/v1/genres", "", "", http.StatusOK, &genres)
-	if len(genres) != 6 || genres[0].ID != "history" {
+	if len(genres) < 6 || len(genres) > 16 || genres[0].ID != "history" {
 		t.Fatalf("genres = %+v", genres)
 	}
 
-	for range 12 { // three topics a run
+	for range 2 * len(genres) { // three topics a run, up to four live days
 		job.Tick(ctx)
 	}
 	var written, rejected, missing int
 	if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE article LIKE 'Reject%'),
-		6 * (max(day) - min(day) + 1) - count(*) FROM topics WHERE day >= current_date - 2`).Scan(&written, &rejected, &missing); err != nil {
+		$1 * (max(day) - min(day) + 1) - count(*) FROM topics WHERE day >= current_date - 2`, len(genres)).Scan(&written, &rejected, &missing); err != nil {
 		t.Fatal(err)
 	}
-	if written < 18 || rejected != 0 || missing != 0 {
-		t.Fatalf("%d topics written, %d from refused drafts, %d gaps; want every live day's six, none refused", written, rejected, missing)
+	if written < 3*len(genres) || rejected != 0 || missing != 0 {
+		t.Fatalf("%d topics written, %d from refused drafts, %d gaps; want every live day's genres, none refused", written, rejected, missing)
 	}
 
 	today := time.Now().UTC().Format(time.DateOnly)
