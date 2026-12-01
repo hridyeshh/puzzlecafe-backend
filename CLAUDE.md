@@ -8,4 +8,9 @@ first.
   `types.WriteError`. Never copy stickynotes' env values.
 - `make docker-up && make dev`, `make test`, `go vet ./...`, and `make sqlc` after editing `migrations/` or `queries/`.
 - Every query on user data filters by the session's user_id; there is no row-level security.
-- Logs never carry an email address or a token (the one exception: the sign-in link on localhost).
+- Logs never carry an email address or a token (the exceptions: the sign-in link and the morning email's notes link on
+  localhost, without RESEND_API_KEY).
+- `internal/topics` is Topic of the day: the job (`write.go`, run every 5 minutes from main), the topic API and settings
+  (`topics.go`), the morning email (`email.go`) and the stickynotes connection (`stickynotes.go`, the other half in
+  `../stickynotes/stickynotes-backend/internal/connections`). Only article text ever goes to Gemini.
+- `make test` empties the local database's live-day topics (it is the dev database too); the job rewrites them.

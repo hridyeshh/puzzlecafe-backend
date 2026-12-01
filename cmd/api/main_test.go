@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/hridyeshh/puzzlecafe-backend/internal/config"
+	"github.com/hridyeshh/puzzlecafe-backend/internal/topics"
 )
 
 // testSite is the site's origin in tests.
@@ -33,9 +34,9 @@ var sent struct {
 	emails []map[string]any
 }
 
-// newTestAPI serves the real router against TEST_DATABASE_URL, with stubs for Google and Resend. The pool is for
-// checks the API can't make.
-func newTestAPI(t *testing.T) (caller, *pgxpool.Pool) {
+// newTestAPI serves the real router against TEST_DATABASE_URL, with stubs for Google, Resend, Wikipedia, Commons,
+// Gemini and stickynotes (topics_test.go). The pool is for checks the API can't make; the topics handler runs the job.
+func newTestAPI(t *testing.T) (caller, *pgxpool.Pool, *topics.Handler) {
 	t.Helper()
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
@@ -77,6 +78,7 @@ func newTestAPI(t *testing.T) (caller, *pgxpool.Pool) {
 	}))
 	t.Cleanup(resend.Close)
 
+	wiki, gemini, sticky := topicStubs(t)
 	cfg := &config.Config{
 		SiteURL:            testSite,
 		GoogleClientIDs:    []string{"test-client"},
@@ -84,8 +86,19 @@ func newTestAPI(t *testing.T) (caller, *pgxpool.Pool) {
 		ResendAPIKey:       "test",
 		ResendURL:          resend.URL,
 		EmailFrom:          "puzzlecafe <signin@puzzlecafe.test>",
+		SigningKey:         []byte("test-signing-key-test-signing-key"),
+		PostalAddress:      "1 Test Lane, Testville",
+		GeminiAPIKey:       "test",
+		GeminiModels:       []string{"busy-model", "test-model"},
+		GeminiURL:          gemini + "/",
+		WikipediaURL:       wiki + "/w/api.php",
+		CommonsURL:         wiki + "/commons",
+		StickynotesSiteURL: "https://stickynotes.test",
+		StickynotesAPIURL:  sticky,
+		StickynotesSecret:  "test-sticky-secret",
 	}
-	api := httptest.NewServer(routes(cfg, pool))
+	handler, topicsH := routes(cfg, pool)
+	api := httptest.NewServer(handler)
 	t.Cleanup(api.Close)
 
 	return func(method, path, session, body string, want int, out any, headers ...string) *http.Response {
@@ -118,7 +131,7 @@ func newTestAPI(t *testing.T) (caller, *pgxpool.Pool) {
 			}
 		}
 		return resp
-	}, pool
+	}, pool, topicsH
 }
 
 // session is the session cookie a response set ("" when none).
@@ -142,7 +155,7 @@ func userID(t *testing.T, pool *pgxpool.Pool, email string) string {
 }
 
 func TestHealth(t *testing.T) {
-	call, _ := newTestAPI(t)
+	call, _, _ := newTestAPI(t)
 	var got map[string]string
 	call("GET", "/health", "", "", http.StatusOK, &got)
 	if got["status"] != "ok" {
@@ -151,7 +164,7 @@ func TestHealth(t *testing.T) {
 }
 
 func TestSessions(t *testing.T) {
-	call, pool := newTestAPI(t)
+	call, pool, _ := newTestAPI(t)
 	name := fmt.Sprintf("ana-%08x", rand.Uint32()) // unique per run
 	email := name + "@example.com"                 // the stub says Example.com: kept lowercased
 	body := `{"credential":"` + name + `"}`
@@ -196,7 +209,7 @@ func TestSessions(t *testing.T) {
 }
 
 func TestEmailLinks(t *testing.T) {
-	call, pool := newTestAPI(t)
+	call, pool, _ := newTestAPI(t)
 	name := fmt.Sprintf("bea-%08x", rand.Uint32())
 	email := name + "@example.com"
 	link := regexp.MustCompile(regexp.QuoteMeta(testSite) + `/\?signin=([0-9a-f]{64})`)
@@ -277,7 +290,7 @@ func TestEmailLinks(t *testing.T) {
 }
 
 func TestResults(t *testing.T) {
-	call, _ := newTestAPI(t)
+	call, _, _ := newTestAPI(t)
 	ana := fmt.Sprintf(`{"credential":"cai-%08x"}`, rand.Uint32())
 	a := session(call("POST", "/api/v1/auth/google", "", ana, http.StatusOK, nil))
 	b := session(call("POST", "/api/v1/auth/google", "", fmt.Sprintf(`{"credential":"dev-%08x"}`, rand.Uint32()), http.StatusOK, nil))

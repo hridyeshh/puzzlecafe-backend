@@ -1,11 +1,9 @@
 package auth
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"html"
 	"log/slog"
 	"net/http"
@@ -16,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/hridyeshh/puzzlecafe-backend/internal/db"
+	"github.com/hridyeshh/puzzlecafe-backend/internal/resend"
 	"github.com/hridyeshh/puzzlecafe-backend/internal/types"
 )
 
@@ -152,38 +151,17 @@ func address(s string) (string, bool) {
 	return strings.ToLower(s), true
 }
 
-// sendLink emails a sign-in link through Resend's API. Without a key (allowed only on localhost) it logs the link.
+// sendLink emails a sign-in link through Resend. Without a key (allowed only on localhost) it logs the link.
 func (h *Handler) sendLink(ctx context.Context, to, link string) error {
 	if h.cfg.ResendAPIKey == "" {
 		slog.Info("sign-in link (no RESEND_API_KEY, so localhost only)", "link", link)
 		return nil
 	}
 	esc := html.EscapeString
-	body, err := json.Marshal(map[string]string{
-		"from":    h.cfg.EmailFrom,
-		"to":      to,
-		"subject": "Your puzzlecafe sign-in link",
-		"html":    strings.NewReplacer("{{link}}", esc(link), "{{email}}", esc(to), "{{site}}", esc(h.cfg.SiteURL)).Replace(signinHTML),
-		"text":    strings.NewReplacer("{{link}}", link, "{{email}}", to, "{{site}}", h.cfg.SiteURL).Replace(signinText),
+	return resend.Send(ctx, h.cfg, resend.Message{
+		To:      to,
+		Subject: "Your puzzlecafe sign-in link",
+		HTML:    strings.NewReplacer("{{link}}", esc(link), "{{email}}", esc(to), "{{site}}", esc(h.cfg.SiteURL)).Replace(signinHTML),
+		Text:    strings.NewReplacer("{{link}}", link, "{{email}}", to, "{{site}}", h.cfg.SiteURL).Replace(signinText),
 	})
-	if err != nil {
-		return fmt.Errorf("encode email: %w", err)
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.cfg.ResendURL+"/emails", bytes.NewReader(body))
-	if err != nil {
-		return fmt.Errorf("build request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+h.cfg.ResendAPIKey)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("call resend: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("resend status %d", resp.StatusCode) // not the body: it may quote the address
-	}
-	return nil
 }

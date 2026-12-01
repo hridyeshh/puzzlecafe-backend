@@ -1,0 +1,338 @@
+// Package topics is Topic of the day: one short read per genre per day, written ahead by a job (write.go), shown on
+// the site, sent as a morning email (email.go), and saved to stickynotes on request (stickynotes.go).
+package topics
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"hash/fnv"
+	"log/slog"
+	"math/rand/v2"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/hridyeshh/puzzlecafe-backend/internal/auth"
+	"github.com/hridyeshh/puzzlecafe-backend/internal/config"
+	"github.com/hridyeshh/puzzlecafe-backend/internal/db"
+	"github.com/hridyeshh/puzzlecafe-backend/internal/types"
+)
+
+// genre is one shelf of topics. Its candidates are the articles linked from Wikipedia's vital-articles lists (fetched
+// through redirects: those pages moved in 2026).
+type genre struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	lists []string
+}
+
+// genres, in the order a reader's picks take turns. ponytail: one source (Wikipedia) for every genre; NASA's picture of
+// the day or the Met's open collection can be a genre's own source later.
+var genres = []genre{
+	{"history", "History", []string{"Wikipedia:Vital articles/Level 4/History"}},
+	{"space", "Space", []string{"Wikipedia:Vital articles/Level 5/Physical sciences/Astronomy"}},
+	{"science", "Science", []string{"Wikipedia:Vital articles/Level 4/Physical sciences"}},
+	{"nature", "Nature", []string{"Wikipedia:Vital articles/Level 4/Biology and health sciences"}},
+	{"technology", "Technology", []string{"Wikipedia:Vital articles/Level 4/Technology"}},
+	{"art", "Art and culture", []string{"Wikipedia:Vital articles/Level 4/Arts"}},
+}
+
+func genreByID(id string) (genre, bool) {
+	i := slices.IndexFunc(genres, func(g genre) bool { return g.ID == id })
+	if i < 0 {
+		return genre{}, false
+	}
+	return genres[i], true
+}
+
+// Topic is one day's read for one genre, as stored and as the site gets it.
+type Topic struct {
+	Day       string   `json:"day"`
+	Genre     string   `json:"genre"`
+	GenreName string   `json:"genreName"`
+	Title     string   `json:"title"` // the fun fact, as the headline
+	Lead      string   `json:"lead"`
+	Story     []string `json:"story"`
+	Why       []string `json:"why"`
+	Image     *Image   `json:"image,omitempty"`
+	ReadMore  Link     `json:"readMore"`
+	Sources   []Link   `json:"sources"`
+	Licence   string   `json:"licence"`
+	Minutes   int      `json:"minutes"`
+}
+
+// Image is a freely licensed picture from Wikimedia Commons, shown with its credit.
+type Image struct {
+	URL     string `json:"url"`
+	Width   int    `json:"width"`
+	Height  int    `json:"height"`
+	Caption string `json:"caption"`
+	Credit  string `json:"credit"` // author and licence
+	Page    string `json:"page"`   // its page on Commons
+}
+
+// Link is a page the job fetched. A topic never links anywhere else.
+type Link struct {
+	URL   string `json:"url"`
+	Title string `json:"title"`
+	Site  string `json:"site"`
+}
+
+// Handler serves topics, the reader's settings, the morning email's links and stickynotes.
+type Handler struct {
+	q    *db.Queries
+	cfg  *config.Config
+	auth *auth.Handler
+	// now is the clock; tests move it.
+	now func() time.Time
+	// articles caches each genre's candidate articles for the life of the process; rejected are those whose draft
+	// failed (write.go).
+	articles map[string][]string
+	rejected map[string]bool
+}
+
+// NewHandler returns the topic handlers and job.
+func NewHandler(q *db.Queries, cfg *config.Config, a *auth.Handler) *Handler {
+	return &Handler{q: q, cfg: cfg, auth: a, now: time.Now, articles: map[string][]string{}}
+}
+
+// Genres is GET /genres: every genre, in turn order.
+func (h *Handler) Genres(w http.ResponseWriter, _ *http.Request) {
+	types.WriteJSON(w, http.StatusOK, genres)
+}
+
+// Topic is GET /topic?day=YYYY-MM-DD[&genre=id], day being the reader's local day. With a genre, that genre's topic
+// (a shared link); without one, a signed-in reader's topic from their genres in turn (the same one the morning email
+// carries), or for a visitor one at random (the site keeps the genre so a reload shows the same). A day that has
+// ended everywhere is 410: the site says "this was the topic for ...".
+func (h *Handler) Topic(w http.ResponseWriter, r *http.Request) {
+	day, genreID := r.URL.Query().Get("day"), r.URL.Query().Get("genre")
+	if !h.live(w, day) {
+		return
+	}
+	if genreID == "" {
+		available, err := h.q.TopicGenres(r.Context(), date(day))
+		if err != nil {
+			slog.Error("topic genres", "error", err)
+			types.WriteInternalError(w)
+			return
+		}
+		user, signedIn, err := h.auth.CurrentUser(r)
+		var picks []string
+		if err == nil && signedIn {
+			picks, err = h.q.UserGenres(r.Context(), user)
+		}
+		if err != nil {
+			slog.Error("reader's genres", "error", err)
+			types.WriteInternalError(w)
+			return
+		}
+		switch {
+		case len(available) == 0:
+		case signedIn:
+			genreID = pick(picks, day, available)
+		default:
+			genreID = available[rand.IntN(len(available))]
+		}
+	}
+	t, err := h.topic(r.Context(), day, genreID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		types.WriteError(w, http.StatusNotFound, types.ErrCodeNotFound, "No topic for that day yet")
+		return
+	}
+	if err != nil {
+		slog.Error("get topic", "error", err)
+		types.WriteInternalError(w)
+		return
+	}
+	types.WriteJSON(w, http.StatusOK, t)
+}
+
+// UpdateSettings is PATCH /me {genres?, timeZone?, morningEmail?, emailHour?}: what is sent changes, the rest stays.
+// The answer is GET /me's.
+func (h *Handler) UpdateSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Genres       *[]string `json:"genres"`
+		TimeZone     *string   `json:"timeZone"`
+		MorningEmail *bool     `json:"morningEmail"`
+		EmailHour    *int      `json:"emailHour"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		types.WriteError(w, http.StatusBadRequest, types.ErrCodeValidation, "Expected settings as JSON")
+		return
+	}
+	user := auth.UserID(r.Context())
+	p := db.UpdateSettingsParams{ID: user}
+	if req.Genres != nil {
+		p.Genres = []string{} // none picked: every genre in turn
+		for _, g := range genres {
+			if slices.Contains(*req.Genres, g.ID) {
+				p.Genres = append(p.Genres, g.ID)
+			}
+		}
+		if len(p.Genres) != len(slices.Compact(slices.Sorted(slices.Values(*req.Genres)))) {
+			types.WriteError(w, http.StatusBadRequest, types.ErrCodeValidation, "Unknown genre")
+			return
+		}
+	}
+	if req.TimeZone != nil {
+		known, err := h.q.KnownTimeZone(r.Context(), pgtype.Text{String: *req.TimeZone, Valid: true})
+		if err != nil {
+			slog.Error("check time zone", "error", err)
+			types.WriteInternalError(w)
+			return
+		}
+		if !known {
+			types.WriteError(w, http.StatusBadRequest, types.ErrCodeValidation, "Unknown time zone")
+			return
+		}
+		p.TimeZone = pgtype.Text{String: *req.TimeZone, Valid: true}
+	}
+	if req.EmailHour != nil {
+		if *req.EmailHour < 0 || *req.EmailHour > 23 {
+			types.WriteError(w, http.StatusBadRequest, types.ErrCodeValidation, "emailHour is 0 to 23")
+			return
+		}
+		p.EmailHour = pgtype.Int2{Int16: int16(*req.EmailHour), Valid: true}
+	}
+	if req.MorningEmail != nil {
+		p.MorningEmail = pgtype.Bool{Bool: *req.MorningEmail, Valid: true}
+	}
+	if err := h.q.UpdateSettings(r.Context(), p); err != nil {
+		slog.Error("update settings", "error", err)
+		types.WriteInternalError(w)
+		return
+	}
+	me, err := auth.Settings(r.Context(), h.q, user)
+	if err != nil {
+		slog.Error("get settings", "error", err)
+		types.WriteInternalError(w)
+		return
+	}
+	if me.MorningEmail && me.TimeZone == "" {
+		// Sent with the settings that turn the email on, so this only catches a site that forgot it.
+		_ = h.q.UpdateSettings(r.Context(), db.UpdateSettingsParams{ID: user, MorningEmail: pgtype.Bool{Valid: true}})
+		types.WriteError(w, http.StatusBadRequest, types.ErrCodeValidation, "The morning email needs a timeZone")
+		return
+	}
+	types.WriteJSON(w, http.StatusOK, me)
+}
+
+// topic loads one stored topic.
+func (h *Handler) topic(ctx context.Context, day, genreID string) (Topic, error) {
+	var t Topic
+	b, err := h.q.GetTopic(ctx, db.GetTopicParams{Day: date(day), Genre: genreID})
+	if err != nil {
+		return t, err
+	}
+	return t, json.Unmarshal(b, &t)
+}
+
+// live checks that day is today somewhere on Earth (UTC-12 to UTC+14); otherwise it answers 400, 410 (over
+// everywhere) or 404 (not begun anywhere) and returns false.
+func (h *Handler) live(w http.ResponseWriter, day string) bool {
+	if d, err := time.Parse(time.DateOnly, day); err != nil || d.Format(time.DateOnly) != day {
+		types.WriteError(w, http.StatusBadRequest, types.ErrCodeValidation, "day must be YYYY-MM-DD")
+		return false
+	}
+	first, last := liveDays(h.now())
+	switch {
+	case day < first:
+		types.WriteError(w, http.StatusGone, types.ErrCodeExpired, "That day's topic has gone")
+		return false
+	case day > last:
+		types.WriteError(w, http.StatusNotFound, types.ErrCodeNotFound, "That day hasn't begun anywhere yet")
+		return false
+	}
+	return true
+}
+
+// liveDays are the oldest and newest dates it is somewhere right now.
+func liveDays(now time.Time) (first, last string) {
+	return now.In(time.FixedZone("UTC-12", -12*3600)).Format(time.DateOnly),
+		now.In(time.FixedZone("UTC+14", 14*3600)).Format(time.DateOnly)
+}
+
+// pick is a reader's genre for day: their genres (all when none picked) take turns by the date, skipping any with no
+// topic that day. The site and the morning email both use it, so they agree.
+func pick(picks []string, day string, available []string) string {
+	var order []string
+	for _, g := range genres {
+		if len(picks) == 0 || slices.Contains(picks, g.ID) {
+			order = append(order, g.ID)
+		}
+	}
+	d, _ := time.Parse(time.DateOnly, day)
+	start := int(d.Unix() / 86400)
+	for i := range order {
+		if g := order[(start+i)%len(order)]; slices.Contains(available, g) {
+			return g
+		}
+	}
+	return available[0] // none of theirs today: any
+}
+
+// TopicURL is a topic's page on the site; it is also the page stickynotes files the notes under.
+func TopicURL(site, day, genreID string) string {
+	return site + "/?topic=" + genreID + "&day=" + day
+}
+
+func date(day string) pgtype.Date {
+	d, err := time.Parse(time.DateOnly, day)
+	return pgtype.Date{Time: d, Valid: err == nil}
+}
+
+// sign makes a token of parts (none may hold a dot) that only this server can make: parts, then their HMAC.
+func (h *Handler) sign(parts ...string) string {
+	msg := strings.Join(parts, ".")
+	return msg + "." + h.mac(msg)
+}
+
+// verify returns a token's parts if this server signed it, it has n parts, and (with expires) its last part, a Unix
+// time, has not passed.
+func (h *Handler) verify(token string, n int, expires bool) ([]string, bool) {
+	i := strings.LastIndexByte(token, '.')
+	if i < 0 || !hmac.Equal([]byte(token[i+1:]), []byte(h.mac(token[:i]))) {
+		return nil, false
+	}
+	parts := strings.Split(token[:i], ".")
+	if len(parts) != n {
+		return nil, false
+	}
+	if expires {
+		exp, err := strconv.ParseInt(parts[n-1], 10, 64)
+		if err != nil || h.now().Unix() >= exp {
+			return nil, false
+		}
+	}
+	return parts, true
+}
+
+func (h *Handler) mac(msg string) string {
+	m := hmac.New(sha256.New, h.cfg.SigningKey)
+	m.Write([]byte(msg))
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+// userOf parses a signed token's user part.
+func userOf(s string) (uuid.UUID, bool) {
+	id, err := uuid.Parse(s)
+	return id, err == nil
+}
+
+// seed orders a genre's candidates for one day the same way every run.
+func seed(day, genreID string) uint64 {
+	f := fnv.New64a()
+	f.Write([]byte(day + "/" + genreID))
+	return f.Sum64()
+}

@@ -1,4 +1,5 @@
-// Command api serves the puzzlecafe HTTP API: accounts and daily puzzle results.
+// Command api serves the puzzlecafe HTTP API: accounts, daily puzzle results and Topic of the day; it also runs the
+// topic job and the morning email.
 package main
 
 import (
@@ -26,6 +27,7 @@ import (
 	"github.com/hridyeshh/puzzlecafe-backend/internal/config"
 	"github.com/hridyeshh/puzzlecafe-backend/internal/db"
 	"github.com/hridyeshh/puzzlecafe-backend/internal/results"
+	"github.com/hridyeshh/puzzlecafe-backend/internal/topics"
 	"github.com/hridyeshh/puzzlecafe-backend/internal/types"
 	"github.com/hridyeshh/puzzlecafe-backend/migrations"
 )
@@ -62,9 +64,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	handler, topicsH := routes(cfg, pool)
+	go topicsH.Run(ctx)
+
 	srv := &http.Server{
 		Addr:         ":" + cfg.Port,
-		Handler:      routes(cfg, pool),
+		Handler:      handler,
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
 		IdleTimeout:  60 * time.Second,
@@ -93,10 +98,12 @@ func main() {
 	slog.Info("server stopped")
 }
 
-// routes builds the HTTP handler. It is separate from main so tests run the real router.
-func routes(cfg *config.Config, pool *pgxpool.Pool) http.Handler {
+// routes builds the HTTP handler, and the topics handler whose job main runs. It is separate from main so tests run
+// the real router.
+func routes(cfg *config.Config, pool *pgxpool.Pool) (http.Handler, *topics.Handler) {
 	authH := auth.NewHandler(db.New(pool), cfg)
 	resultsH := results.NewHandler(db.New(pool))
+	topicsH := topics.NewHandler(db.New(pool), cfg, authH)
 
 	r := chi.NewRouter()
 	// Two proxies stand in front: Vercel's rewrite sets X-Forwarded-For to the client's address and Railway's edge
@@ -124,11 +131,21 @@ func routes(cfg *config.Config, pool *pgxpool.Pool) http.Handler {
 		r.With(limit(20)).Post("/auth/email/verify", authH.VerifyEmail)
 		r.Post("/auth/logout", authH.Logout)
 
+		r.Get("/genres", topicsH.Genres)
+		r.Get("/topic", topicsH.Topic)                  // visitors too
+		r.With(limit(30)).Post("/notes", topicsH.Notes) // a session, or the morning email's token
+		r.Get("/email/unsubscribe", topicsH.UnsubscribePage)
+		r.Post("/email/unsubscribe", topicsH.Unsubscribe)
+
 		r.Group(func(r chi.Router) {
 			r.Use(authH.Authenticate)
 			r.Get("/me", authH.Me)
+			r.Patch("/me", topicsH.UpdateSettings)
 			r.Delete("/me", authH.DeleteMe)
 			r.Post("/results", resultsH.Merge)
+			r.Get("/stickynotes/connect", topicsH.Connect)
+			r.Post("/stickynotes/connect", topicsH.Connected)
+			r.Delete("/stickynotes", topicsH.Disconnect)
 		})
 	})
 
@@ -141,7 +158,7 @@ func routes(cfg *config.Config, pool *pgxpool.Pool) http.Handler {
 	csrf.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		types.WriteError(w, http.StatusForbidden, types.ErrCodeForbidden, "Cross-site request refused")
 	}))
-	return csrf.Handler(r)
+	return csrf.Handler(r), topicsH
 }
 
 // limit allows perMinute requests a minute from each client address.

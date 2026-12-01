@@ -49,23 +49,31 @@ type me struct {
 // Authenticate lets a request through with its live session's user in the context; otherwise 401.
 func (h *Handler) Authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(cookieName)
-		if err != nil {
-			types.WriteError(w, http.StatusUnauthorized, types.ErrCodeUnauthorized, "Not signed in")
-			return
-		}
-		id, err := h.q.SessionUser(r.Context(), hash(c.Value))
-		if errors.Is(err, pgx.ErrNoRows) {
-			types.WriteError(w, http.StatusUnauthorized, types.ErrCodeUnauthorized, "Not signed in")
-			return
-		}
+		id, ok, err := h.CurrentUser(r)
 		if err != nil {
 			slog.Error("look up session", "error", err)
 			types.WriteInternalError(w)
 			return
 		}
+		if !ok {
+			types.WriteError(w, http.StatusUnauthorized, types.ErrCodeUnauthorized, "Not signed in")
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, id)))
 	})
+}
+
+// CurrentUser is the request's signed-in user, for routes open to visitors too; ok is false for a visitor.
+func (h *Handler) CurrentUser(r *http.Request) (id uuid.UUID, ok bool, err error) {
+	c, err := r.Cookie(cookieName)
+	if err != nil {
+		return id, false, nil
+	}
+	id, err = h.q.SessionUser(r.Context(), hash(c.Value))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return id, false, nil
+	}
+	return id, err == nil, err
 }
 
 // UserID is the signed-in user of a request that passed Authenticate.
@@ -114,15 +122,24 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Me is GET /me: the signed-in account.
+// Me is GET /me: the signed-in account and its settings.
 func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
-	user, err := h.q.GetUser(r.Context(), UserID(r.Context()))
+	me, err := Settings(r.Context(), h.q, UserID(r.Context()))
 	if err != nil {
-		slog.Error("get user", "error", err)
+		slog.Error("get settings", "error", err)
 		types.WriteInternalError(w)
 		return
 	}
-	types.WriteJSON(w, http.StatusOK, me{Email: user.Email, Name: user.Name})
+	types.WriteJSON(w, http.StatusOK, me)
+}
+
+// Settings is the account as GET and PATCH /me show it.
+func Settings(ctx context.Context, q *db.Queries, id uuid.UUID) (types.Me, error) {
+	s, err := q.GetSettings(ctx, id)
+	return types.Me{
+		Email: s.Email, Name: s.Name, Genres: s.Genres, TimeZone: s.TimeZone, MorningEmail: s.MorningEmail,
+		EmailHour: int(s.EmailHour), Stickynotes: s.Stickynotes,
+	}, err
 }
 
 // DeleteMe is DELETE /me: the account goes, with its sessions, results and links, and the cookie is cleared.

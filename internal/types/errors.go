@@ -22,6 +22,8 @@ const (
 	ErrCodeNotFound       = "NOT_FOUND"
 	ErrCodeForbidden      = "FORBIDDEN"
 	ErrCodeUnavailable    = "UNAVAILABLE"
+	ErrCodeExpired        = "EXPIRED"
+	ErrCodeNotConnected   = "NOT_CONNECTED"
 )
 
 // WriteError writes a JSON error response.

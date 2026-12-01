@@ -36,9 +36,24 @@ type Session struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+type Topic struct {
+	Day       pgtype.Date `json:"day"`
+	Genre     string      `json:"genre"`
+	Article   string      `json:"article"`
+	Content   []byte      `json:"content"`
+	Pulled    bool        `json:"pulled"`
+	CreatedAt time.Time   `json:"created_at"`
+}
+
 type User struct {
-	ID        uuid.UUID `json:"id"`
-	Email     string    `json:"email"`
-	Name      string    `json:"name"`
-	CreatedAt time.Time `json:"created_at"`
+	ID               uuid.UUID   `json:"id"`
+	Email            string      `json:"email"`
+	Name             string      `json:"name"`
+	CreatedAt        time.Time   `json:"created_at"`
+	Genres           []string    `json:"genres"`
+	TimeZone         string      `json:"time_zone"`
+	MorningEmail     bool        `json:"morning_email"`
+	EmailHour        int16       `json:"email_hour"`
+	EmailedOn        pgtype.Date `json:"emailed_on"`
+	StickynotesGrant string      `json:"stickynotes_grant"`
 }

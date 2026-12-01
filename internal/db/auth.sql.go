@@ -63,7 +63,7 @@ func (q *Queries) DeleteUser(ctx context.Context, id uuid.UUID) error {
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, email, name, created_at FROM users WHERE id = $1
+SELECT id, email, name, created_at, genres, time_zone, morning_email, email_hour, emailed_on, stickynotes_grant FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
@@ -74,6 +74,12 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.Email,
 		&i.Name,
 		&i.CreatedAt,
+		&i.Genres,
+		&i.TimeZone,
+		&i.MorningEmail,
+		&i.EmailHour,
+		&i.EmailedOn,
+		&i.StickynotesGrant,
 	)
 	return i, err
 }
@@ -103,7 +109,7 @@ func (q *Queries) SessionUser(ctx context.Context, tokenHash string) (uuid.UUID,
 const upsertUser = `-- name: UpsertUser :one
 INSERT INTO users (email, name) VALUES ($1, $2)
 ON CONFLICT (email) DO UPDATE SET name = CASE WHEN users.name = '' THEN EXCLUDED.name ELSE users.name END
-RETURNING id, email, name, created_at
+RETURNING id, email, name, created_at, genres, time_zone, morning_email, email_hour, emailed_on, stickynotes_grant
 `
 
 type UpsertUserParams struct {
@@ -120,6 +126,12 @@ func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) (User, e
 		&i.Email,
 		&i.Name,
 		&i.CreatedAt,
+		&i.Genres,
+		&i.TimeZone,
+		&i.MorningEmail,
+		&i.EmailHour,
+		&i.EmailedOn,
+		&i.StickynotesGrant,
 	)
 	return i, err
 }
