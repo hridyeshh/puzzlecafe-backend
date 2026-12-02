@@ -25,6 +25,12 @@ type EmailLink struct {
 	CreatedAt time.Time          `json:"created_at"`
 }
 
+type ReaderTopic struct {
+	UserID uuid.UUID   `json:"user_id"`
+	Day    pgtype.Date `json:"day"`
+	Genre  string      `json:"genre"`
+}
+
 type Result struct {
 	UserID    uuid.UUID   `json:"user_id"`
 	Day       pgtype.Date `json:"day"`

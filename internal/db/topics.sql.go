@@ -123,6 +123,35 @@ func (q *Queries) GetTopic(ctx context.Context, arg GetTopicParams) ([]byte, err
 	return content, err
 }
 
+const keepReaderTopic = `-- name: KeepReaderTopic :one
+INSERT INTO reader_topics (user_id, day, genre) VALUES ($1, $2, $3)
+ON CONFLICT (user_id, day) DO UPDATE
+    SET genre = CASE WHEN reader_topics.genre = ANY($4::text[]) THEN reader_topics.genre ELSE EXCLUDED.genre END
+RETURNING genre
+`
+
+type KeepReaderTopicParams struct {
+	UserID    uuid.UUID   `json:"user_id"`
+	Day       pgtype.Date `json:"day"`
+	Genre     string      `json:"genre"`
+	Available []string    `json:"available"`
+}
+
+// A reader's genre for day: the first one given stays all day while its topic is shown (a pulled one gives way to the
+// one given now). ponytail: a row per reader per day read, kept like results; clear the days over everywhere if the
+// table ever matters.
+func (q *Queries) KeepReaderTopic(ctx context.Context, arg KeepReaderTopicParams) (string, error) {
+	row := q.db.QueryRow(ctx, keepReaderTopic,
+		arg.UserID,
+		arg.Day,
+		arg.Genre,
+		arg.Available,
+	)
+	var genre string
+	err := row.Scan(&genre)
+	return genre, err
+}
+
 const knownTimeZone = `-- name: KnownTimeZone :one
 SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_timezone_names WHERE name = $1)
 `

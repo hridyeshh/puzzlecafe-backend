@@ -145,8 +145,8 @@ func TestTopics(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The live days start empty, so the job writes them all here; the stub topics go at the end, as the test database
-	// is the local dev one (whose job then writes real topics again, given a GEMINI_API_KEY).
+	// The live days start empty, so the job writes them all here; the stub topics go at the end. `make test` uses its
+	// own database (puzzlecafe_test), so the dev one's topics stay put.
 	exec("DELETE FROM topics WHERE day >= current_date - 2")
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, "DELETE FROM topics WHERE article LIKE '% ' || $1::text", run) })
 
@@ -220,6 +220,13 @@ func TestTopics(t *testing.T) {
 	call("GET", "/api/v1/topic?day="+today, eve, "", http.StatusOK, &got) // her genre
 	if got.Genre != "space" {
 		t.Fatalf("a space reader got %s", got.Genre)
+	}
+	// One topic a day: new genres (or more of the day's topics written) change it from tomorrow; the email below agrees.
+	call("PATCH", "/api/v1/me", eve, `{"genres":["history"]}`, http.StatusOK, nil)
+	var again topic
+	call("GET", "/api/v1/topic?day="+today, eve, "", http.StatusOK, &again)
+	if again.Title != got.Title {
+		t.Fatalf("her topic changed within the day: %q, then %q", got.Title, again.Title)
 	}
 
 	// The morning email: one, her topic, whole, with one-click unsubscribe; never a second that day.
@@ -326,4 +333,11 @@ func TestTopics(t *testing.T) {
 		t.Fatal("still subscribed")
 	}
 	call("POST", "/api/v1/email/unsubscribe?t=u.nobody.forged", "", "", http.StatusBadRequest, nil)
+
+	// Her topic pulled: she gets one from her genres now, not "on its way".
+	exec("UPDATE topics SET pulled = true WHERE day = $1 AND genre = 'space'", today)
+	call("GET", "/api/v1/topic?day="+today, eve, "", http.StatusOK, &again)
+	if again.Genre == "space" {
+		t.Fatal("a pulled topic was shown")
+	}
 }

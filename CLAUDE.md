@@ -13,4 +13,5 @@ first.
 - `internal/topics` is Topic of the day: the job (`write.go`, run every 5 minutes from main), the topic API and settings
   (`topics.go`), the morning email (`email.go`) and the stickynotes connection (`stickynotes.go`, the other half in
   `../stickynotes/stickynotes-backend/internal/connections`). Only article text ever goes to Gemini.
-- `make test` empties the local database's live-day topics (it is the dev database too); the job rewrites them.
+- `make test` runs on its own database, `puzzlecafe_test` in the same container (made on first run); the dev one's
+  topics stay.

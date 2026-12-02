@@ -66,7 +66,11 @@ func (h *Handler) sendOne(ctx context.Context, u db.ClaimMorningEmailsRow) error
 	if err != nil || len(available) == 0 {
 		return err
 	}
-	t, err := h.topic(ctx, u.Day, pick(u.Genres, u.Day, available))
+	g, err := h.readerGenre(ctx, u.ID, u.Genres, u.Day, available)
+	if err != nil {
+		return err
+	}
+	t, err := h.topic(ctx, u.Day, g)
 	if err != nil {
 		return err
 	}

@@ -168,9 +168,14 @@ func (h *Handler) Topic(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case len(available) == 0:
 		case signedIn:
-			genreID = pick(picks, day, available)
+			genreID, err = h.readerGenre(r.Context(), user, picks, day, available)
 		default:
 			genreID = available[rand.IntN(len(available))]
+		}
+		if err != nil {
+			slog.Error("keep reader's genre", "error", err)
+			types.WriteInternalError(w)
+			return
 		}
 	}
 	t, err := h.topic(r.Context(), day, genreID)
@@ -318,8 +323,17 @@ func liveDays(now time.Time) (first, last string) {
 		now.In(time.FixedZone("UTC+14", 14*3600)).Format(time.DateOnly)
 }
 
+// readerGenre is a signed-in reader's genre for day: pick's the first time anything asks (the site or the morning
+// email), then that one all day, so their topic never changes before the day ends, even as more of the day's topics
+// get written or they change their genres. available is not empty.
+func (h *Handler) readerGenre(ctx context.Context, user uuid.UUID, picks []string, day string, available []string) (string, error) {
+	return h.q.KeepReaderTopic(ctx, db.KeepReaderTopicParams{
+		UserID: user, Day: date(day), Genre: pick(picks, day, available), Available: available,
+	})
+}
+
 // pick is a reader's genre for day: their genres (all when none picked) take turns by the date, skipping any with no
-// topic that day. The site and the morning email both use it, so they agree.
+// topic that day. Only readerGenre asks it, which keeps the answer for the day.
 func pick(picks []string, day string, available []string) string {
 	var order []string
 	for _, g := range genres {

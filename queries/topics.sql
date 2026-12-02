@@ -65,3 +65,12 @@ UPDATE users SET stickynotes_grant = $2 WHERE id = $1;
 -- name: DropStickynotesGrant :exec
 -- Only the grant that failed: a newer one, from a reconnect meanwhile, stays.
 UPDATE users SET stickynotes_grant = '' WHERE id = $1 AND stickynotes_grant = $2;
+
+-- name: KeepReaderTopic :one
+-- A reader's genre for day: the first one given stays all day while its topic is shown (a pulled one gives way to the
+-- one given now). ponytail: a row per reader per day read, kept like results; clear the days over everywhere if the
+-- table ever matters.
+INSERT INTO reader_topics (user_id, day, genre) VALUES (@user_id, @day, @genre)
+ON CONFLICT (user_id, day) DO UPDATE
+    SET genre = CASE WHEN reader_topics.genre = ANY(@available::text[]) THEN reader_topics.genre ELSE EXCLUDED.genre END
+RETURNING genre;
