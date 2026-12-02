@@ -27,7 +27,8 @@ var noted struct {
 
 // topicStubs serves Wikipedia and Commons (one server), Gemini, and stickynotes' connection API.
 //
-// Wikipedia: every vital-articles list links "Reject <list>", seven good articles and a list page. Gemini: the first
+// Wikipedia: every vital-articles list links "Reject <list>", "Plain <list>" (no picture), seven good articles and a
+// list page. Gemini: the first
 // model is always busy; the writer returns a ~490-word draft; the checker refuses any draft from a "Reject" article.
 // stickynotes: the code "good" trades for the grant "g-good"; any other grant is refused.
 func topicStubs(t *testing.T) (wiki, gemini, sticky string) {
@@ -52,16 +53,19 @@ func topicStubs(t *testing.T) (wiki, gemini, sticky string) {
 			}}}}}})
 		case q.Get("prop") == "links":
 			name := title[strings.LastIndex(title, "/")+1:]
-			links := []map[string]string{{"title": "Reject " + name + " " + run}, {"title": "List of " + name}}
+			links := []map[string]string{{"title": "Reject " + name + " " + run}, {"title": "List of " + name}, {"title": "Plain " + name + " " + run}}
+			good := strings.NewReplacer("List of ", "", "Outline of ", "").Replace(name) // worth() skips list pages
 			for i := range 7 {
-				links = append(links, map[string]string{"title": fmt.Sprintf("%s good %d %s", name, i, run)})
+				links = append(links, map[string]string{"title": fmt.Sprintf("%s good %d %s", good, i, run)})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"query": map[string]any{"pages": []any{map[string]any{"links": links}}}})
 		default: // an article
 			text := strings.Repeat("A sentence the article states about "+title+". ", 120) + "\n\n== See also ==\nNothing to send."
-			_ = json.NewEncoder(w).Encode(map[string]any{"query": map[string]any{"pages": []any{map[string]any{
-				"title": title, "extract": text, "pageimage": "Pic.jpg", "fullurl": "https://en.wikipedia.org/wiki/" + url.PathEscape(title),
-			}}}})
+			page := map[string]any{"title": title, "extract": text, "pageimage": "Pic.jpg", "fullurl": "https://en.wikipedia.org/wiki/" + url.PathEscape(title)}
+			if strings.HasPrefix(title, "Plain ") {
+				delete(page, "pageimage")
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"query": map[string]any{"pages": []any{page}}})
 		}
 	}))
 	t.Cleanup(w.Close)
@@ -156,12 +160,12 @@ func TestTopics(t *testing.T) {
 		job.Tick(ctx)
 	}
 	var written, rejected, missing int
-	if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE article LIKE 'Reject%'),
+	if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE article LIKE 'Reject%' OR article LIKE 'Plain%'),
 		$1 * (max(day) - min(day) + 1) - count(*) FROM topics WHERE day >= current_date - 2`, len(genres)).Scan(&written, &rejected, &missing); err != nil {
 		t.Fatal(err)
 	}
 	if written < 3*len(genres) || rejected != 0 || missing != 0 {
-		t.Fatalf("%d topics written, %d from refused drafts, %d gaps; want every live day's genres, none refused", written, rejected, missing)
+		t.Fatalf("%d topics written, %d from refused drafts or pictureless articles, %d gaps; want every live day's genres, none refused", written, rejected, missing)
 	}
 
 	today := time.Now().UTC().Format(time.DateOnly)
@@ -196,6 +200,11 @@ func TestTopics(t *testing.T) {
 	call("PATCH", "/api/v1/me", eve, `{"timeZone":"Mars/Olympus"}`, http.StatusBadRequest, nil)
 	call("PATCH", "/api/v1/me", eve, `{"emailHour":24}`, http.StatusBadRequest, nil)
 	call("PATCH", "/api/v1/me", eve, `{"morningEmail":true}`, http.StatusBadRequest, nil) // no time zone yet
+	var zone struct{ TimeZone string }
+	call("PATCH", "/api/v1/me", eve, `{"timeZone":"Asia/Calcutta"}`, http.StatusOK, &zone) // Chrome's name in India
+	if zone.TimeZone != "Asia/Kolkata" {
+		t.Fatalf("time zone = %q", zone.TimeZone)
+	}
 	hour := time.Now().UTC().Hour()
 	var me struct {
 		Genres       []string

@@ -25,11 +25,13 @@ var (
 	lastZone = time.FixedZone("UTC+14", 14*60*60)
 )
 
-// entry is one game's summary for one day: seconds taken, solved, at which level.
+// entry is one game's summary for one day: seconds taken, solved, at which level, and whether it was first played
+// after its day (late: it never counts toward the streak).
 type entry struct {
 	S     float64 `json:"s"` // a float, so 372.9 doesn't fail the whole batch
 	Done  bool    `json:"done,omitempty"`
 	Level string  `json:"level,omitempty"`
+	Late  bool    `json:"late,omitempty"`
 }
 
 type log struct {
@@ -41,6 +43,7 @@ type row struct {
 	seconds   int32
 	done      bool
 	level     string
+	late      bool
 }
 
 // Handler serves POST /results.
@@ -78,6 +81,7 @@ func (h *Handler) Merge(w http.ResponseWriter, r *http.Request) {
 			p.Seconds = append(p.Seconds, x.seconds)
 			p.Dones = append(p.Dones, x.done)
 			p.Levels = append(p.Levels, x.level)
+			p.Lates = append(p.Lates, x.late)
 		}
 		if err := h.q.MergeResults(r.Context(), p); err != nil {
 			slog.Error("merge results", "error", err)
@@ -96,7 +100,7 @@ func (h *Handler) Merge(w http.ResponseWriter, r *http.Request) {
 		if out.Days[x.Day] == nil {
 			out.Days[x.Day] = map[string]entry{}
 		}
-		out.Days[x.Day][x.Game] = entry{S: float64(x.Seconds), Done: x.Done, Level: x.Level}
+		out.Days[x.Day][x.Game] = entry{S: float64(x.Seconds), Done: x.Done, Level: x.Level, Late: x.Late}
 	}
 	types.WriteJSON(w, http.StatusOK, out)
 }
@@ -119,7 +123,7 @@ func clean(days map[string]map[string]entry, now time.Time) []row {
 			if !levelID.MatchString(level) {
 				level = ""
 			}
-			rows = append(rows, row{day: day, game: game, seconds: int32(math.Max(0, math.Min(604800, math.Floor(e.S)))), done: e.Done, level: level})
+			rows = append(rows, row{day: day, game: game, seconds: int32(math.Max(0, math.Min(604800, math.Floor(e.S)))), done: e.Done, level: level, late: e.Late})
 		}
 	}
 	return rows

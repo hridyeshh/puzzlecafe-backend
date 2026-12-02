@@ -12,7 +12,7 @@ import (
 )
 
 const listResults = `-- name: ListResults :many
-SELECT to_char(day, 'YYYY-MM-DD')::text AS day, game, seconds, done, level
+SELECT to_char(day, 'YYYY-MM-DD')::text AS day, game, seconds, done, level, late
 FROM results WHERE user_id = $1 ORDER BY day, game
 `
 
@@ -22,6 +22,7 @@ type ListResultsRow struct {
 	Seconds int32  `json:"seconds"`
 	Done    bool   `json:"done"`
 	Level   string `json:"level"`
+	Late    bool   `json:"late"`
 }
 
 func (q *Queries) ListResults(ctx context.Context, userID uuid.UUID) ([]ListResultsRow, error) {
@@ -39,6 +40,7 @@ func (q *Queries) ListResults(ctx context.Context, userID uuid.UUID) ([]ListResu
 			&i.Seconds,
 			&i.Done,
 			&i.Level,
+			&i.Late,
 		); err != nil {
 			return nil, err
 		}
@@ -51,11 +53,12 @@ func (q *Queries) ListResults(ctx context.Context, userID uuid.UUID) ([]ListResu
 }
 
 const mergeResults = `-- name: MergeResults :exec
-INSERT INTO results (user_id, day, game, seconds, done, level)
+INSERT INTO results (user_id, day, game, seconds, done, level, late)
 SELECT $1::uuid, unnest($2::text[])::date, unnest($3::text[]), unnest($4::int[]),
-       unnest($5::boolean[]), unnest($6::text[])
+       unnest($5::boolean[]), unnest($6::text[]), unnest($7::boolean[])
 ON CONFLICT (user_id, day, game) DO UPDATE
-SET seconds = EXCLUDED.seconds, done = EXCLUDED.done, level = EXCLUDED.level, updated_at = now()
+SET seconds = EXCLUDED.seconds, done = EXCLUDED.done, level = EXCLUDED.level, late = results.late AND EXCLUDED.late,
+    updated_at = now()
 WHERE EXCLUDED.done OR NOT results.done
 `
 
@@ -66,10 +69,12 @@ type MergeResultsParams struct {
 	Seconds []int32   `json:"seconds"`
 	Dones   []bool    `json:"dones"`
 	Levels  []string  `json:"levels"`
+	Lates   []bool    `json:"lates"`
 }
 
 // A solved day never un-solves (an old device's unsolved entry can't undo it); otherwise the latest write wins, so a
-// later solve (at another level, say) replaces an earlier one. src/progress.ts's record() keeps the same rule.
+// later solve (at another level, say) replaces an earlier one. A day once played on time stays on time (late only
+// while every write says late). src/progress.ts's record() keeps the same rules.
 func (q *Queries) MergeResults(ctx context.Context, arg MergeResultsParams) error {
 	_, err := q.db.Exec(ctx, mergeResults,
 		arg.UserID,
@@ -78,6 +83,7 @@ func (q *Queries) MergeResults(ctx context.Context, arg MergeResultsParams) erro
 		arg.Seconds,
 		arg.Dones,
 		arg.Levels,
+		arg.Lates,
 	)
 	return err
 }

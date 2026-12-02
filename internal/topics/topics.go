@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -63,6 +65,14 @@ var genres = []genre{
 	{"games", "Video games", []string{"Wikipedia:Good articles/Video games"}, "how the game was made and the people behind it"},
 	{"food", "Food and drink", []string{"Wikipedia:Good articles/Agriculture, food and drink"},
 		"where it comes from, how it is made, and the customs around it"},
+	{"cosmos", "Astrophysics", []string{"List of unsolved problems in physics", "List of unsolved problems in astronomy"},
+		"the open question or cosmic event: what we know, how it was found, and what would settle it, without equations"},
+	{"maths", "Maths and puzzles", []string{"Millennium Prize Problems", "List of unsolved problems in mathematics",
+		"List of unsolved problems in computer science", "Mathematical puzzle", "Recreational mathematics"},
+		"the problem or puzzle: who posed it, why it is hard, the attempts and prizes, explained without equations"},
+	{"ai", "AI and computing", []string{"Artificial general intelligence", "History of artificial intelligence",
+		"Outline of artificial intelligence"},
+		"the idea, machine or person: what was tried, what worked, and what is still argued about"},
 }
 
 func genreByID(id string) (genre, bool) {
@@ -176,10 +186,26 @@ func (h *Handler) Topic(w http.ResponseWriter, r *http.Request) {
 	types.WriteJSON(w, http.StatusOK, t)
 }
 
-// UpdateSettings is PATCH /me {genres?, timeZone?, morningEmail?, emailHour?}: what is sent changes, the rest stays.
-// The answer is GET /me's.
+// legacyZones are the old names Chrome's and Firefox's Intl still report (CLDR's ids) for zones IANA has renamed. The
+// live Postgres reads Debian's tzdata, which since 2023 leaves these to tzdata-legacy, so it refused "Asia/Calcutta"
+// from every Chrome in India. ponytail: the CLDR/IANA differences as of 2026; a new rename shows up as "Unknown time
+// zone" in the logs.
+var legacyZones = map[string]string{
+	"Asia/Calcutta": "Asia/Kolkata", "Asia/Katmandu": "Asia/Kathmandu", "Asia/Rangoon": "Asia/Yangon",
+	"Asia/Saigon": "Asia/Ho_Chi_Minh", "Europe/Kiev": "Europe/Kyiv", "America/Godthab": "America/Nuuk",
+	"America/Buenos_Aires": "America/Argentina/Buenos_Aires", "America/Catamarca": "America/Argentina/Catamarca",
+	"America/Cordoba": "America/Argentina/Cordoba", "America/Jujuy": "America/Argentina/Jujuy",
+	"America/Mendoza": "America/Argentina/Mendoza", "America/Indianapolis": "America/Indiana/Indianapolis",
+	"America/Louisville": "America/Kentucky/Louisville", "Atlantic/Faeroe": "Atlantic/Faroe",
+	"Pacific/Truk": "Pacific/Chuuk", "Pacific/Ponape": "Pacific/Pohnpei", "Pacific/Enderbury": "Pacific/Kanton",
+	"Africa/Asmera": "Africa/Asmara",
+}
+
+// UpdateSettings is PATCH /me {name?, genres?, timeZone?, morningEmail?, emailHour?}: what is sent changes, the rest
+// stays. The answer is GET /me's.
 func (h *Handler) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Name         *string   `json:"name"`
 		Genres       *[]string `json:"genres"`
 		TimeZone     *string   `json:"timeZone"`
 		MorningEmail *bool     `json:"morningEmail"`
@@ -191,6 +217,14 @@ func (h *Handler) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	user := auth.UserID(r.Context())
 	p := db.UpdateSettingsParams{ID: user}
+	if req.Name != nil { // what the site greets them by; "" clears it
+		name := strings.TrimSpace(*req.Name)
+		if utf8.RuneCountInString(name) > 40 || strings.ContainsFunc(name, unicode.IsControl) {
+			types.WriteError(w, http.StatusBadRequest, types.ErrCodeValidation, "name is up to 40 characters")
+			return
+		}
+		p.Name = pgtype.Text{String: name, Valid: true}
+	}
 	if req.Genres != nil {
 		p.Genres = []string{} // none picked: every genre in turn
 		for _, g := range genres {
@@ -204,6 +238,9 @@ func (h *Handler) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.TimeZone != nil {
+		if name, ok := legacyZones[*req.TimeZone]; ok {
+			req.TimeZone = &name
+		}
 		known, err := h.q.KnownTimeZone(r.Context(), pgtype.Text{String: *req.TimeZone, Valid: true})
 		if err != nil {
 			slog.Error("check time zone", "error", err)

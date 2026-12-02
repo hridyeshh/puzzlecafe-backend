@@ -40,10 +40,11 @@ func NewHandler(q *db.Queries, cfg *config.Config) *Handler {
 
 type ctxKey struct{}
 
-// me is the account as the site sees it.
+// me is the account as the site sees it at sign-in; created only for a new account (the site onboards it).
 type me struct {
-	Email string `json:"email"`
-	Name  string `json:"name"`
+	Email   string `json:"email"`
+	Name    string `json:"name"`
+	Created bool   `json:"created,omitempty"`
 }
 
 // Authenticate lets a request through with its live session's user in the context; otherwise 401.
@@ -154,7 +155,7 @@ func (h *Handler) DeleteMe(w http.ResponseWriter, r *http.Request) {
 }
 
 // startSession signs this browser in as user: a new session, its cookie, and the account in the body.
-func (h *Handler) startSession(w http.ResponseWriter, r *http.Request, user db.User) {
+func (h *Handler) startSession(w http.ResponseWriter, r *http.Request, user db.UpsertUserRow) {
 	token := newToken()
 	err := h.q.CreateSession(r.Context(), db.CreateSessionParams{TokenHash: hash(token), UserID: user.ID, ExpiresAt: time.Now().Add(sessionAge)})
 	if err != nil {
@@ -163,7 +164,7 @@ func (h *Handler) startSession(w http.ResponseWriter, r *http.Request, user db.U
 		return
 	}
 	setCookie(w, token, int(sessionAge.Seconds()))
-	types.WriteJSON(w, http.StatusOK, me{Email: user.Email, Name: user.Name})
+	types.WriteJSON(w, http.StatusOK, me{Email: user.Email, Name: user.Name, Created: user.Created})
 }
 
 // setCookie sets the session cookie, or clears it when maxAge is negative. Path /api: only the API ever sees it.

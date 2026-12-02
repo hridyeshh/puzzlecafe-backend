@@ -11,6 +11,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type DeviceReport struct {
+	ID        int64     `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	Report    []byte    `json:"report"`
+}
+
 type EmailLink struct {
 	TokenHash string             `json:"token_hash"`
 	Email     string             `json:"email"`
@@ -27,6 +33,7 @@ type Result struct {
 	Done      bool        `json:"done"`
 	Level     string      `json:"level"`
 	UpdatedAt time.Time   `json:"updated_at"`
+	Late      bool        `json:"late"`
 }
 
 type Session struct {

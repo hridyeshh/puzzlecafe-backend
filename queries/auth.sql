@@ -1,8 +1,9 @@
 -- name: UpsertUser :one
--- A name (from Google) fills an empty one and never overwrites it.
+-- A name (from Google) fills an empty one and never overwrites it. created: the account was made just now (its
+-- created_at is this transaction's now()), so the site goes on to onboarding.
 INSERT INTO users (email, name) VALUES (@email, @name)
 ON CONFLICT (email) DO UPDATE SET name = CASE WHEN users.name = '' THEN EXCLUDED.name ELSE users.name END
-RETURNING *;
+RETURNING id, email, name, created_at = now() AS created;
 
 -- name: GetUser :one
 SELECT * FROM users WHERE id = $1;

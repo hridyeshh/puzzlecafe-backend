@@ -126,7 +126,7 @@ func (h *Handler) write(ctx context.Context) error {
 }
 
 // writeOne writes one genre's topic for day from the first of its candidates (in an order fixed by the day) not yet
-// used, rejected, or too thin.
+// used, rejected, too thin, or without a picture.
 //
 // ponytail: rejected and articles live in this process (Run is its only caller), so a restart retries rejected
 // articles once and refetches the lists.
@@ -152,7 +152,7 @@ func (h *Handler) writeOne(ctx context.Context, day string, g genre, used map[st
 		if err != nil {
 			return fmt.Errorf("wikipedia %q: %w", title, err)
 		}
-		if used[a.title] || len(a.text) < minArticleChars {
+		if used[a.title] || len(a.text) < minArticleChars || a.image == nil { // every topic has a picture
 			h.rejected[title] = true
 			continue
 		}
@@ -281,7 +281,7 @@ func (h *Handler) article(ctx context.Context, title string) (source, error) {
 }
 
 // picture is a file's 1200 px rendering on Commons with its credit, when its licence lets it be shown; otherwise nil
-// (a local enwiki file, a failed call, another licence: the topic goes without).
+// (a local enwiki file, a failed call, another licence: the article is skipped).
 func (h *Handler) picture(ctx context.Context, name string) (*Image, string) {
 	var out struct {
 		Query struct {

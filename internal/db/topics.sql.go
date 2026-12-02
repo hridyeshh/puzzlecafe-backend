@@ -226,14 +226,16 @@ func (q *Queries) Unsubscribe(ctx context.Context, id uuid.UUID) error {
 
 const updateSettings = `-- name: UpdateSettings :exec
 UPDATE users SET
-    genres        = coalesce($1::text[], genres),
-    time_zone     = coalesce($2::text, time_zone),
-    morning_email = coalesce($3::boolean, morning_email),
-    email_hour    = coalesce($4::smallint, email_hour)
-WHERE id = $5
+    name          = coalesce($1::text, name),
+    genres        = coalesce($2::text[], genres),
+    time_zone     = coalesce($3::text, time_zone),
+    morning_email = coalesce($4::boolean, morning_email),
+    email_hour    = coalesce($5::smallint, email_hour)
+WHERE id = $6
 `
 
 type UpdateSettingsParams struct {
+	Name         pgtype.Text `json:"name"`
 	Genres       []string    `json:"genres"`
 	TimeZone     pgtype.Text `json:"time_zone"`
 	MorningEmail pgtype.Bool `json:"morning_email"`
@@ -244,6 +246,7 @@ type UpdateSettingsParams struct {
 // A NULL leaves that setting as it is.
 func (q *Queries) UpdateSettings(ctx context.Context, arg UpdateSettingsParams) error {
 	_, err := q.db.Exec(ctx, updateSettings,
+		arg.Name,
 		arg.Genres,
 		arg.TimeZone,
 		arg.MorningEmail,

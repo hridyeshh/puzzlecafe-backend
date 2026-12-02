@@ -169,8 +169,12 @@ func TestSessions(t *testing.T) {
 	email := name + "@example.com"                 // the stub says Example.com: kept lowercased
 	body := `{"credential":"` + name + `"}`
 
-	resp := call("POST", "/api/v1/auth/google", "", body, http.StatusOK, nil)
+	var first struct{ Created bool }
+	resp := call("POST", "/api/v1/auth/google", "", body, http.StatusOK, &first)
 	token := session(resp)
+	if !first.Created {
+		t.Fatal("a new account's sign-in didn't say created")
+	}
 	if want := "session=" + token + "; Path=/api; Max-Age=34560000; HttpOnly; Secure; SameSite=Lax"; len(token) != 64 || resp.Header.Get("Set-Cookie") != want {
 		t.Fatalf("Set-Cookie = %q, want %q with a 64-hex token", resp.Header.Get("Set-Cookie"), want)
 	}
@@ -181,6 +185,22 @@ func TestSessions(t *testing.T) {
 	}
 	call("GET", "/api/v1/me", "", "", http.StatusUnauthorized, nil)
 	call("GET", "/api/v1/me", "made-up", "", http.StatusUnauthorized, nil)
+
+	// Onboarding's name: trimmed, at most 40 characters, and a later Google sign-in keeps it.
+	call("PATCH", "/api/v1/me", token, `{"name":"  Ani  "}`, http.StatusOK, &got)
+	if got.Name != "Ani" {
+		t.Fatalf("name = %q, want Ani", got.Name)
+	}
+	call("PATCH", "/api/v1/me", token, `{"name":"`+strings.Repeat("a", 41)+`"}`, http.StatusBadRequest, nil)
+	call("PATCH", "/api/v1/me", token, `{"name":"a\u0007b"}`, http.StatusBadRequest, nil)
+	var again struct {
+		Name    string
+		Created bool
+	}
+	call("POST", "/api/v1/auth/google", "", body, http.StatusOK, &again)
+	if again.Name != "Ani" || again.Created {
+		t.Fatalf("second sign-in = %+v, want name Ani, not created", again)
+	}
 
 	call("POST", "/api/v1/auth/google", "", `{"credential":"other-app"}`, http.StatusUnauthorized, nil)
 	call("POST", "/api/v1/auth/google", "", `{"credential":"unverified"}`, http.StatusUnauthorized, nil)
@@ -289,6 +309,24 @@ func TestEmailLinks(t *testing.T) {
 	}
 }
 
+func TestDeviceReports(t *testing.T) {
+	call, pool, _ := newTestAPI(t)
+	gpu := fmt.Sprintf("test-gpu-%08x", rand.Uint32())
+	call("POST", "/api/v1/device-report", "", `{"gpu":"`+gpu+`","fps":42.5,"browser":"`+strings.Repeat("é", 200)+`","who":"x"}`, http.StatusNoContent, nil)
+	call("POST", "/api/v1/device-report", "", `{"gpu":"`+strings.Repeat("x", 5000)+`"}`, http.StatusBadRequest, nil)
+	call("POST", "/api/v1/device-report", "", `[1]`, http.StatusBadRequest, nil)
+	var fps float64
+	var browser string
+	var who bool
+	if err := pool.QueryRow(t.Context(), `SELECT (report->>'fps')::float8, report->>'browser', report ? 'who' FROM device_reports
+		WHERE report->>'gpu' = $1`, gpu).Scan(&fps, &browser, &who); err != nil {
+		t.Fatal(err)
+	}
+	if fps != 42.5 || browser != strings.Repeat("é", 150) || who { // clipped to 300 bytes, unknown fields dropped
+		t.Fatalf("fps %v, browser %d bytes, who %v", fps, len(browser), who)
+	}
+}
+
 func TestResults(t *testing.T) {
 	call, _, _ := newTestAPI(t)
 	ana := fmt.Sprintf(`{"credential":"cai-%08x"}`, rand.Uint32())
@@ -315,6 +353,10 @@ func TestResults(t *testing.T) {
 
 	post(b, `{"days":{}}`, `{"days":{}}`)
 	post(b, `{"days":{"2026-11-27":{"sudoku":{"s":5}}}}`, `{"days":{"2026-11-27":{"sudoku":{"s":5}}}}`)
+	// A day first played late stays late; once played on time it stays on time.
+	late := `"2026-11-20":{"loop":{"s":60,"done":true,"late":true}}`
+	post(b, `{"days":{`+late+`}}`, `{"days":{`+late+`,"2026-11-27":{"sudoku":{"s":5}}}}`)
+	post(b, `{"days":{"2026-11-27":{"sudoku":{"s":9,"late":true}}}}`, `{"days":{`+late+`,"2026-11-27":{"sudoku":{"s":9}}}}`)
 	post(a, `{"days":{}}`, all)
 
 	var many strings.Builder

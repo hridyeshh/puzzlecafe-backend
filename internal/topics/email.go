@@ -199,13 +199,13 @@ var morningHTML = htmltemplate.Must(htmltemplate.New("morning").Parse(`<!doctype
 <td class="ink"><a href="{{.T.ReadMore.URL}}" style="display:inline-block;padding:14px 4px;color:#1e1e1b;font:600 15px/1 'Instrument Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;text-decoration:underline;">Read more at {{.T.ReadMore.Site}}</a></td>
 </tr></table></td></tr>
 <tr><td class="soft" style="padding:10px 48px 0;font:13px/1.5 'Instrument Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#56554f;">Make notes works today, your time.</td></tr>
-<tr><td style="padding:28px 48px 0;"><div class="rule" style="height:1px;background:#e3e1da;line-height:1px;font-size:1px;">&nbsp;</div></td></tr>
-<tr><td class="soft" style="padding:18px 48px 0;font:13px/1.6 'Instrument Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#56554f;">Sources: {{range $i, $s := .T.Sources}}{{if $i}} · {{end}}<a href="{{$s.URL}}" style="color:#56554f;">{{$s.Title}}</a>, {{$s.Site}}{{end}}.<br>
-{{.T.Licence}} <a href="{{.Report}}" style="color:#56554f;">Report a mistake</a></td></tr>
-<tr><td style="padding:24px 48px 40px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="tint" style="border-radius:14px;background:#f4f3ef;"><tr>
-<td class="ink" style="padding:16px 18px;font:600 15px/1.4 'Instrument Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#1e1e1b;">Today's puzzles</td>
-<td align="right" class="ink" style="padding:16px 18px;"><a href="{{.Site}}/" style="color:#1e1e1b;font:600 15px/1 'Instrument Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;">Play</a></td>
+<tr><td style="padding:24px 48px 0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="tint" style="border-radius:14px;background:#f4f3ef;"><tr>
+<td class="ink" style="padding:18px 20px;font:400 22px/1.2 'Instrument Serif',Georgia,'Times New Roman',serif;color:#1e1e1b;">Now, today's Word Ladder<br><span class="soft" style="font:13px/1.6 'Instrument Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#56554f;">One letter at a time. <a href="{{.Site}}/" style="color:#56554f;">All today's puzzles</a></span></td>
+<td align="right" style="padding:18px 20px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td class="btn" style="border-radius:999px;background:#1e1e1b;"><a href="{{.Site}}/?ladder" style="display:inline-block;padding:13px 22px;border-radius:999px;color:#ffffff;font:600 15px/1 'Instrument Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;text-decoration:none;white-space:nowrap;">Play</a></td></tr></table></td>
 </tr></table></td></tr>
+<tr><td style="padding:28px 48px 0;"><div class="rule" style="height:1px;background:#e3e1da;line-height:1px;font-size:1px;">&nbsp;</div></td></tr>
+<tr><td class="soft" style="padding:18px 48px 40px;font:13px/1.6 'Instrument Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#56554f;">Sources: {{range $i, $s := .T.Sources}}{{if $i}} · {{end}}<a href="{{$s.URL}}" style="color:#56554f;">{{$s.Title}}</a>, {{$s.Site}}{{end}}.<br>
+{{.T.Licence}} <a href="{{.Report}}" style="color:#56554f;">Report a mistake</a></td></tr>
 </table>
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:100%;">
 <tr><td align="center" class="soft" style="padding:22px 24px 0;font:12px/1.7 'Instrument Sans',-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#56554f;">
@@ -232,6 +232,10 @@ WHY IT MATTERS
 {{end}}
 Make notes in stickynotes (works today, your time): {{.NotesURL}}
 Read more at {{.T.ReadMore.Site}}: {{.T.ReadMore.URL}}
+
+NOW, TODAY'S WORD LADDER
+One letter at a time: {{.Site}}/?ladder
+All today's puzzles: {{.Site}}/
 
 Sources:{{range .T.Sources}} {{.Title}}, {{.Site}} <{{.URL}}>.{{end}}
 {{.T.Licence}}

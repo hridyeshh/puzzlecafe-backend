@@ -109,7 +109,7 @@ func (q *Queries) SessionUser(ctx context.Context, tokenHash string) (uuid.UUID,
 const upsertUser = `-- name: UpsertUser :one
 INSERT INTO users (email, name) VALUES ($1, $2)
 ON CONFLICT (email) DO UPDATE SET name = CASE WHEN users.name = '' THEN EXCLUDED.name ELSE users.name END
-RETURNING id, email, name, created_at, genres, time_zone, morning_email, email_hour, emailed_on, stickynotes_grant
+RETURNING id, email, name, created_at = now() AS created
 `
 
 type UpsertUserParams struct {
@@ -117,21 +117,23 @@ type UpsertUserParams struct {
 	Name  string `json:"name"`
 }
 
-// A name (from Google) fills an empty one and never overwrites it.
-func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) (User, error) {
+type UpsertUserRow struct {
+	ID      uuid.UUID `json:"id"`
+	Email   string    `json:"email"`
+	Name    string    `json:"name"`
+	Created bool      `json:"created"`
+}
+
+// A name (from Google) fills an empty one and never overwrites it. created: the account was made just now (its
+// created_at is this transaction's now()), so the site goes on to onboarding.
+func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) (UpsertUserRow, error) {
 	row := q.db.QueryRow(ctx, upsertUser, arg.Email, arg.Name)
-	var i User
+	var i UpsertUserRow
 	err := row.Scan(
 		&i.ID,
 		&i.Email,
 		&i.Name,
-		&i.CreatedAt,
-		&i.Genres,
-		&i.TimeZone,
-		&i.MorningEmail,
-		&i.EmailHour,
-		&i.EmailedOn,
-		&i.StickynotesGrant,
+		&i.Created,
 	)
 	return i, err
 }

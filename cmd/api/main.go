@@ -26,6 +26,7 @@ import (
 	"github.com/hridyeshh/puzzlecafe-backend/internal/auth"
 	"github.com/hridyeshh/puzzlecafe-backend/internal/config"
 	"github.com/hridyeshh/puzzlecafe-backend/internal/db"
+	"github.com/hridyeshh/puzzlecafe-backend/internal/devices"
 	"github.com/hridyeshh/puzzlecafe-backend/internal/results"
 	"github.com/hridyeshh/puzzlecafe-backend/internal/topics"
 	"github.com/hridyeshh/puzzlecafe-backend/internal/types"
@@ -103,6 +104,7 @@ func main() {
 func routes(cfg *config.Config, pool *pgxpool.Pool) (http.Handler, *topics.Handler) {
 	authH := auth.NewHandler(db.New(pool), cfg)
 	resultsH := results.NewHandler(db.New(pool))
+	devicesH := devices.NewHandler(db.New(pool))
 	topicsH := topics.NewHandler(db.New(pool), cfg, authH)
 
 	r := chi.NewRouter()
@@ -134,6 +136,9 @@ func routes(cfg *config.Config, pool *pgxpool.Pool) (http.Handler, *topics.Handl
 		r.Get("/genres", topicsH.Genres)
 		r.Get("/topic", topicsH.Topic)                  // visitors too
 		r.With(limit(30)).Post("/notes", topicsH.Notes) // a session, or the morning email's token
+		// Visitors too, one a drive. ponytail: anyone can post junk (4 KB, 4 a minute, gone in 90 days); a signed token
+		// from the page if it ever floods.
+		r.With(limit(4)).Post("/device-report", devicesH.Create)
 		r.Get("/email/unsubscribe", topicsH.UnsubscribePage)
 		r.Post("/email/unsubscribe", topicsH.Unsubscribe)
 

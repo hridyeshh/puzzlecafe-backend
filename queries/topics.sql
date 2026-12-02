@@ -23,6 +23,7 @@ FROM users WHERE id = $1;
 -- name: UpdateSettings :exec
 -- A NULL leaves that setting as it is.
 UPDATE users SET
+    name          = coalesce(sqlc.narg(name)::text, name),
     genres        = coalesce(sqlc.narg(genres)::text[], genres),
     time_zone     = coalesce(sqlc.narg(time_zone)::text, time_zone),
     morning_email = coalesce(sqlc.narg(morning_email)::boolean, morning_email),
