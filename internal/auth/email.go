@@ -23,6 +23,9 @@ const (
 	linkAge = 15 * time.Minute
 	// linksPerHour caps the links one address is sent.
 	linksPerHour = 5
+	// linksPerHourAll caps the links sent to anyone, so nobody can mail a list of strangers from our domain (which
+	// would cost its sending reputation and the Resend quota). Raise it if a launch brings more sign-ins than this.
+	linksPerHourAll = 60
 )
 
 // signinText and signinHTML are the sign-in email, option A ("a letter") on the Phase 7 design canvas: text only, so
@@ -95,8 +98,13 @@ func (h *Handler) Email(w http.ResponseWriter, r *http.Request) {
 		types.WriteInternalError(w)
 		return
 	}
-	if n >= linksPerHour {
+	if n.ToAddress >= linksPerHour {
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if n.ToAnyone >= linksPerHourAll { // says nothing about this address, so it can say no
+		slog.Warn("sign-in emails at the hourly cap for everyone", "cap", linksPerHourAll)
+		types.WriteError(w, http.StatusServiceUnavailable, types.ErrCodeUnavailable, "Too many sign-in emails right now. Try again in a while.")
 		return
 	}
 	token := newToken()

@@ -13,6 +13,7 @@ import (
 )
 
 const createEmailLink = `-- name: CreateEmailLink :exec
+WITH old AS (DELETE FROM email_links WHERE created_at < now() - interval '1 day')
 INSERT INTO email_links (token_hash, email, expires_at) VALUES ($1, $2, $3)
 `
 
@@ -22,12 +23,15 @@ type CreateEmailLinkParams struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
+// A link lives 15 minutes and counts toward the hourly caps for an hour; a day on, it goes, with the address it was
+// sent to (often someone with no account).
 func (q *Queries) CreateEmailLink(ctx context.Context, arg CreateEmailLinkParams) error {
 	_, err := q.db.Exec(ctx, createEmailLink, arg.TokenHash, arg.Email, arg.ExpiresAt)
 	return err
 }
 
 const createSession = `-- name: CreateSession :exec
+WITH expired AS (DELETE FROM sessions WHERE expires_at < now())
 INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)
 `
 
@@ -37,6 +41,7 @@ type CreateSessionParams struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
+// Each sign-in clears every expired session first, so they don't pile up.
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
 	_, err := q.db.Exec(ctx, createSession, arg.TokenHash, arg.UserID, arg.ExpiresAt)
 	return err
@@ -85,14 +90,22 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 }
 
 const recentEmailLinks = `-- name: RecentEmailLinks :one
-SELECT count(*) FROM email_links WHERE email = $1 AND created_at > now() - interval '1 hour'
+SELECT count(*) FILTER (WHERE email = $1) AS to_address, count(*) AS to_anyone
+FROM email_links WHERE created_at > now() - interval '1 hour'
 `
 
-func (q *Queries) RecentEmailLinks(ctx context.Context, email string) (int64, error) {
+type RecentEmailLinksRow struct {
+	ToAddress int64 `json:"to_address"`
+	ToAnyone  int64 `json:"to_anyone"`
+}
+
+// Links sent in the last hour: to this address, and to anyone. The second is the cap on mailing a list of strangers,
+// which the per-IP limit can't hold (X-Forwarded-For is the caller's to write on the Railway domain).
+func (q *Queries) RecentEmailLinks(ctx context.Context, email string) (RecentEmailLinksRow, error) {
 	row := q.db.QueryRow(ctx, recentEmailLinks, email)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+	var i RecentEmailLinksRow
+	err := row.Scan(&i.ToAddress, &i.ToAnyone)
+	return i, err
 }
 
 const sessionUser = `-- name: SessionUser :one

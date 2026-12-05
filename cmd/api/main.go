@@ -113,6 +113,7 @@ func routes(cfg *config.Config, pool *pgxpool.Pool) (http.Handler, *topics.Handl
 	// sent to Railway directly can pick its own address this way, so per-address limits only slow abuse down; the
 	// per-email cap on sign-in links is the real limit.
 	r.Use(chimiddleware.ClientIPFromXFFTrustedProxies(2))
+	r.Use(noQueryInLogs)
 	r.Use(chimiddleware.Logger)
 	r.Use(chimiddleware.Recoverer)
 	r.Use(chimiddleware.Timeout(30 * time.Second))
@@ -216,4 +217,14 @@ func runMigrations(databaseURL string) error {
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 	return nil
+}
+
+// noQueryInLogs keeps query strings out of chi's Logger, which prints r.RequestURI: some carry tokens or personal
+// data (the morning email's unsubscribe ?t=). Handlers read r.URL, which keeps them.
+func noQueryInLogs(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(r.Context()) // a copy: the caller's request stays as it was
+		r.RequestURI = r.URL.EscapedPath()
+		next.ServeHTTP(w, r)
+	})
 }

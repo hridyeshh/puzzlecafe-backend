@@ -232,6 +232,11 @@ func TestEmailLinks(t *testing.T) {
 	call, pool, _ := newTestAPI(t)
 	name := fmt.Sprintf("bea-%08x", rand.Uint32())
 	email := name + "@example.com"
+	// Every link this test makes goes after it, so runs within an hour don't add up to the cap for everyone.
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM email_links WHERE email = $1
+			OR email ~ '^(cap|new|late|flood)-[0-9a-f]+@example\.com$' OR email = 'old-link@example.com'`, email)
+	})
 	link := regexp.MustCompile(regexp.QuoteMeta(testSite) + `/\?signin=([0-9a-f]{64})`)
 	// emails is what the Resend stub got for this address so far.
 	emails := func() []map[string]any {
@@ -307,6 +312,38 @@ func TestEmailLinks(t *testing.T) {
 		}
 		call("POST", "/api/v1/auth/email", "", fmt.Sprintf(`{"email":"cap-%08x@example.com"}`, rand.Uint32()), want, nil, "X-Forwarded-For", "192.0.2.1, 127.0.0.1")
 	}
+
+	// A day on, a link goes, with the address it was sent to; an expired session goes at the next sign-in.
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO email_links (token_hash, email, expires_at, created_at)
+		VALUES (md5(random()::text), 'old-link@example.com', now() - interval '2 days', now() - interval '2 days')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (md5(random()::text), $1, now() - interval '1 second')`, id); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/api/v1/auth/email", "", fmt.Sprintf(`{"email":"new-%08x@example.com"}`, rand.Uint32()), http.StatusNoContent, nil)
+	call("POST", "/api/v1/auth/google", "", `{"credential":"`+name+`"}`, http.StatusOK, nil)
+	var oldLinks, oldSessions int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM email_links WHERE email = 'old-link@example.com'),
+		(SELECT count(*) FROM sessions WHERE expires_at < now())`).Scan(&oldLinks, &oldSessions); err != nil {
+		t.Fatal(err)
+	}
+	if oldLinks != 0 || oldSessions != 0 {
+		t.Fatalf("after a link and a sign-in: %d day-old links, %d expired sessions; want 0 and 0", oldLinks, oldSessions)
+	}
+
+	// Sixty links an hour to anyone (auth.linksPerHourAll): past that every address is told no, as the per-IP
+	// limit can be dodged.
+	var recent int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM email_links WHERE created_at > now() - interval '1 hour'").Scan(&recent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO email_links (token_hash, email, expires_at)
+		SELECT md5(random()::text), 'flood-' || i || '@example.com', now() FROM generate_series(1, $1::int) i`, max(60-recent, 0)); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", "/api/v1/auth/email", "", fmt.Sprintf(`{"email":"late-%08x@example.com"}`, rand.Uint32()), http.StatusServiceUnavailable, nil)
 }
 
 func TestDeviceReports(t *testing.T) {
